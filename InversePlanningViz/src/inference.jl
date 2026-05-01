@@ -158,13 +158,15 @@ function (cb::PlotCallback)(t::Int, obs, pf_state)
         delete!(kwargs, :legend_title)
         delete!(kwargs, :legend_args)
         if isempty(contents(cb.grid_pos))
-            ax, _ = plot(cb.plot_type, cb.grid_pos, cb.data_obs; kwargs...)
+            plotfn = Makie.plotfunc(cb.plot_type)
+            ax, _ = plotfn(cb.grid_pos, cb.data_obs; kwargs...)
             if legend_title !== nothing
                 axislegend(ax, ax, legend_title; legend_args...)
             end
         else
             delete!(kwargs, :axis)
-            plot!(cb.plot_type, cb.grid_pos, cb.data_obs; kwargs...)
+            ax = first(contents(cb.grid_pos))
+            plot!(cb.plot_type, ax, cb.data_obs; kwargs...)
         end
         cb.has_plot = true
     end
@@ -387,5 +389,6 @@ function (cb::RecordCallback)(t::Int, obs, pf_state)
         sleep(0.05)
     end
     # Record frame to animation object
+    sleep(0.5)
     recordframe!(cb.animation)
 end

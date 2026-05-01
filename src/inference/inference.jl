@@ -33,7 +33,7 @@ $(TYPEDFIELDS)
     "Resampling method: `[:multinomial, :residual, :stratified]` (default: `:residual`)."
     resample_method::Symbol = :residual
     "Function that returns blocks of particle indices to resample separately (default: `nothing`)."
-    resample_block_fn::Union{Function, Nothing}
+    resample_block_fn::Union{Function, Nothing} = nothing
     "Trigger condition for rejuvenating particles `[:none, :periodic, :always, :ess] (default: `:none`)`."
     rejuv_cond::Symbol = :none
     "Rejuvenation kernel (default: `NullKernel()`)."

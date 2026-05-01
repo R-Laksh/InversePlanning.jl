@@ -1,5 +1,6 @@
 using DataStructures: OrderedDict
-using PDDLViz: RGBA, to_color, set_alpha
+using PDDLViz, GLMakie, Printf
+using InversePlanning, InversePlanningViz
 using Base: @kwdef
 
 import SymbolicPlanners: compute, get_goal_terms
@@ -127,7 +128,8 @@ function DKGCombinedCallback(
     end
     # Construct render callback
     if render
-        figure = Figure(resolution=renderer.resolution)
+        figure = Figure()
+        resize!(figure.scene, renderer.resolution)
         if inference_overlay
             function trace_color_fn(tr)
                 goal_idx = tr[goal_addr]
@@ -147,7 +149,8 @@ function DKGCombinedCallback(
             resize!(figure, 1200, renderer.resolution[2])
             side_layout = GridLayout(figure[1, 2])
         else
-            figure = Figure(resolution=renderer.resolution)
+            figure = Figure()
+            resize!(figure.scene, renderer.resolution)
             side_layout = GridLayout(figure[1, 1])
         end
     end
@@ -388,6 +391,6 @@ function storyboard_goal_lines!(
     end
     # Resize figure to fit new plot
     rowsize!(storyboard.layout, n_rows+1, Auto(0.25))
-    resize!(storyboard, (width, height * 1.3))
+    resize!(storyboard, width, round(Int, height * 1.3))
     return storyboard
 end

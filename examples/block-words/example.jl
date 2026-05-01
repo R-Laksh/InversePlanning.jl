@@ -1,6 +1,6 @@
 using PDDL, SymbolicPlanners
 using Gen, GenParticleFilters
-using InversePlanning
+using InversePlanning, InversePlanningViz
 using PDDLViz, GLMakie, Printf
 
 include("utils.jl")
@@ -9,14 +9,15 @@ include("utils.jl")
 
 # Load domain and problem
 domain = load_domain(joinpath(@__DIR__, "domain.pddl"))
-problem = load_problem(joinpath(@__DIR__, "problems", "problem-1.pddl"))
+domain_obs = load_domain(joinpath(@__DIR__, "bw_macro.pddl"))
+problem = load_problem(joinpath(@__DIR__, "problems", "problem-3.pddl"))
 
 # Initialize state and construct goal specification
 state = initstate(domain, problem)
 spec = Specification(problem)
 
 # Compile domain for faster performance
-domain, state = PDDL.compiled(domain, state)
+# domain, state = PDDL.compiled(domain, state)
 
 #--- Define Renderer ---#
 
@@ -31,7 +32,7 @@ canvas = renderer(domain, state)
 # Check that A* heuristic search correctly solves the problem
 planner = AStarPlanner(FFHeuristic(), save_search=true)
 sol = planner(domain, state, spec)
-@assert satisfy(domain, sol.trajectory[end], problem.goal) == true
+@assert satisfy(domain_obs, sol.trajectory[end], problem.goal) == true
 display(sol)
 
 # Visualize resulting plan
@@ -56,10 +57,10 @@ goal_addr = :init => :agent => :goal => :goal
 goal_strata = choiceproduct((goal_addr, 1:length(goals)))
 
 # Configure agent model with domain, planner, and goal prior
-heuristic = precomputed(FFHeuristic(), domain, state)
+heuristic = precomputed(FFHeuristic(), domain_obs, state)
 planner = ProbAStarPlanner(heuristic, search_noise=0.1)
 agent_config = AgentConfig(
-    domain, planner;
+    domain_obs, planner;
     # Assume fixed goal over time
     goal_config = StaticGoalConfig(goal_prior),
     # Assume the agent randomly replans over time
@@ -73,14 +74,14 @@ agent_config = AgentConfig(
 )
 
 # Define observation noise model
-obs_params = ObsNoiseParams(domain, state, pred_noise=0.05)
+obs_params = ObsNoiseParams(domain_obs, state, pred_noise=0.05)
 obs_terms = collect(keys(obs_params))
 
 # Configure world model with planner, goal prior, initial state, and obs params
 world_config = WorldConfig(
     agent_config = agent_config,
-    env_config = PDDLEnvConfig(domain, state),
-    obs_config = MarkovObsConfig(domain, obs_params)
+    env_config = PDDLEnvConfig(domain_obs, state),
+    obs_config = MarkovObsConfig(domain_obs, obs_params)
 )
 
 #--- Model Visualization ---#
@@ -99,30 +100,30 @@ world_trace, _ = generate(world_model, (15, world_config),
                           choicemap((goal_addr, 3)));
 
 # Visualize trace (press left/right arrow keys to step through time)
-canvas = trace_renderer(domain, world_trace, 0; interactive=true)
+canvas = trace_renderer(domain_obs, world_trace, 0; interactive=true)
 
 # Animate trace
-anim = anim_trace(trace_renderer, domain, world_trace;
+anim = anim_trace(trace_renderer, domain_obs, world_trace;
                   format="gif", framerate=2)
 
 # Sample and render multiple traces
 world_traces = [simulate(world_model, (15, world_config)) for _ in 1:6];
-figure = trace_renderer(domain, world_traces; interactive = true,
-                        figure_options = (resolution=(1500, 1000),))
+figure = trace_renderer(domain_obs, world_traces; interactive = true,
+                        figure_options = (size=(1500, 1000),))
 
 # Animate multiple traces
 figure = Figure(resolution=(1500, 1000));
-anim = anim_traces!(figure, trace_renderer, domain, world_traces;
+anim = anim_traces!(figure, trace_renderer, domain_obs, world_traces;
                     format="gif", framerate=2)
 
 #--- Test Trajectory Generation ---#
 
 # Construct observed trajectory
-likely_traj = false
+likely_traj = true
 if likely_traj
     # Sample a trajectory as the ground truth (no observation noise)
     goal = goal_prior()
-    sol = planner(domain, state, spec)
+    sol = planner(domain_obs, state, spec)
     obs_traj = sol.trajectory[1:min(length(sol) + 1, 7)]
 else
     # Use manually-specified trajectory
@@ -133,7 +134,7 @@ else
 end
 
 # Visualize trajectory
-anim = anim_plan(renderer, domain, state, plan;
+anim = anim_plan(renderer, domain_obs, state, plan;
                  format="gif", transition=PDDLViz.StepTransition(),
                  framerate=2)
 storyboard = render_storyboard(
@@ -153,7 +154,7 @@ t_obs_iter = state_choicemap_pairs(obs_traj, obs_terms; batch_size=1)
 
 # Construct callback for logging data and visualizing inference
 callback = BlocksworldCombinedCallback(
-    renderer, domain;
+    renderer, domain_obs;
     goal_addr = goal_addr,
     goal_names = goal_words,
     obs_trajectory = obs_traj,

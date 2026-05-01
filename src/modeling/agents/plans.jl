@@ -3,6 +3,7 @@
 export PlanState
 export PlanConfig, DetermReplanConfig, ReplanConfig
 export ReplanPolicyConfig, ReplanMixturePolicyConfig
+export has_action, has_cached_action
 
 import SymbolicPlanners: NullSpecification, NullGoal
 

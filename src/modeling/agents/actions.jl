@@ -237,7 +237,7 @@ a specified `temperature` and optional `epsilon` value.
 @gen function boltzmann_act_step(t, act_state, agent_state, env_state,
                                  temperature::Real, epsilon::Real=0.0)
     plan_state = agent_state.plan_state::PlanState
-    policy = BoltzmannPolicy(plan_state.sol, temperature, epsilon)
+    policy = BoltzmannPolicy(plan_state.sol, temperature)
     act = {:act} ~ policy_dist(policy, env_state)
     return act
 end
@@ -557,21 +557,20 @@ function remix_policy(
 )
     if subpolicy_type === BoltzmannPolicy
         subpolicies = map(mixture.policies) do subsol
-            BoltzmannPolicy(subsol, args.temperature, args.epsilon)
+            BoltzmannPolicy(subsol, args.temperature)
         end
         return MixturePolicy(subpolicies, mixture.weights)
     elseif subpolicy_type === BoltzmannMixturePolicy
         if isnothing(subweights) # Non-hierarchical case
             subpolicies = map(mixture.policies) do subsol
                 BoltzmannMixturePolicy(subsol, args.temperatures,
-                                       args.weights, args.epsilon)
+                                       args.weights)
             end
             return MixturePolicy(subpolicies, mixture.weights)
         else # Hierarchical case
             @assert length(mixture.policies) == length(subweights)
             subpolicies = map(zip(mixture.policies, subweights)) do (subsol, ws)
-                BoltzmannMixturePolicy(subsol, args.temperatures,
-                                       ws, args.epsilon)
+                BoltzmannMixturePolicy(subsol, args.temperatures, ws)
             end
             return MixturePolicy(subpolicies, mixture.weights)
         end

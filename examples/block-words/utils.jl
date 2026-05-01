@@ -1,4 +1,4 @@
-using PDDL
+using PDDL, PDDLViz, InversePlanningViz
 using DataStructures: OrderedDict
 
 "Converts a word to a list of terms representing a tower of blocks."
@@ -71,14 +71,13 @@ function BlocksworldCombinedCallback(
     end
     # Construct render callback
     if render
-        figure = Figure(resolution=(600, 600))
+        figure = Figure(size=(600, 600))
         callbacks[:render] = RenderStateCallback(
             renderer, figure[1, 1], domain;
             trajectory=obs_trajectory,
             transition=PDDLViz.StepTransition()
         )
     end
-    # Construct plotting callbacks
     if plot_goal_bars || plot_goal_lines
         if render
             resize!(figure, 1200, 600)
