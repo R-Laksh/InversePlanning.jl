@@ -89,7 +89,7 @@ function GridworldCombinedCallback(
     end
     # Construct render callback
     if render
-        figure = Figure(resolution=(600, 600))
+        figure = Figure(size=(600, 600))
         if inference_overlay
             function static_goal_color_fn(tr)
                 goal_idx = tr[goal_addr]
@@ -116,7 +116,7 @@ function GridworldCombinedCallback(
         if render
             resize!(figure, 1200, 600)
         else
-            figure = Figure(resolution=(600, 600))
+            figure = Figure(size=(600, 600))
         end
         side_layout = GridLayout(figure[1, 2])
     end
@@ -291,6 +291,6 @@ function storyboard_goal_lines!(
     end
     # Resize figure to fit new plot
     rowsize!(storyboard.layout, n_rows+1, Auto(0.25))
-    resize!(storyboard, (width, height * 1.3))
+    resize!(storyboard, width, round(Int, height * 1.3))
     return storyboard
 end

@@ -1,14 +1,14 @@
 ;; ASCII ;;
 ; W: wall, D: door, k: key, g: gem, G: goal-gem, s: start, .: empty
-; WgWWkWWgW
-; W.WW.WWDW
-; W..D.D..W
-; WWWW.WWWW
-; .......D.
-; .WWW.WWW.
-; .WWW.WWWD
-; .WWWDWWW.
-; sWWk.kWWG
+WgWWkWWgW
+W.WW.WWDW
+W..D.D..W
+WWWW.WWWW
+.......D.
+.WWW.WWW.
+.WWW.WWWD
+.WWWDWWW.
+sWWk.kWWG
 (define (problem doors-keys-gems-7)
   (:domain doors-keys-gems)
   (:objects door1 door2 door3 door4 door5 door6 - door

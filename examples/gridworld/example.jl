@@ -1,6 +1,6 @@
 using PDDL, SymbolicPlanners
 using Gen, GenParticleFilters
-using InversePlanning
+using InversePlanning, InversePlanningViz
 using PDDLViz, GLMakie, Printf
 
 include("utils.jl")
@@ -155,10 +155,10 @@ anim = anim_trace(trace_renderer, domain, world_trace;
 world_traces = [simulate(world_model, (30, world_config)) for _ in 1:9];
 trace_renderer.show_sol = false
 figure = trace_renderer(domain, world_traces; interactive = true,
-                        figure_options = (resolution=(960, 1000),))
+                        figure_options = (size=(960, 1000),))
 
 # Animate multiple traces
-figure = Figure(resolution=(960, 1000));
+figure = Figure(size=(960, 1000));
 anim = anim_traces!(figure, trace_renderer, domain, world_traces;
                     format="gif", framerate=5)
 
@@ -227,5 +227,5 @@ anim = callback.record.animation
 
 # Add goal inference probabilities to storyboard
 goal_probs = reduce(hcat, callback.logger.data[:goal_probs])
-resize!(storyboard, (2400, 600))
+resize!(storyboard, 2400, 600)
 storyboard_goal_lines!(storyboard, goal_probs, [3, 8, 12, 17], show_legend=true)

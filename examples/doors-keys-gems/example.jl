@@ -1,7 +1,8 @@
 using PDDL, SymbolicPlanners
 using Gen, GenParticleFilters
-using InversePlanning
+using InversePlanning, InversePlanningViz
 using PDDLViz, GLMakie, Printf
+# using FileIO, JLD2
 
 include("utils.jl")
 
@@ -11,7 +12,11 @@ include("utils.jl")
 PDDL.Arrays.register!()
 
 # Load domain and problem
+outdir = joinpath(@__DIR__, "figures")
+mkpath(outdir)
+
 domain = load_domain(joinpath(@__DIR__, "domain.pddl"))
+domain_obs = load_domain(joinpath(@__DIR__, "domain_observer.pddl"))
 problem = load_problem(joinpath(@__DIR__, "problems", "problem-6.pddl"))
 
 # Initialize state and construct goal specification
@@ -19,7 +24,8 @@ state = initstate(domain, problem)
 spec = Specification(problem)
 
 # Compile domain for faster performance
-domain, state = PDDL.compiled(domain, state)
+# domain, state = PDDL.compiled(domain, state)
+# domain_obs, _ = PDDL.compiled(domain_obs, state)
 
 #--- Define Renderer ---#
 
@@ -42,7 +48,7 @@ renderer = PDDLViz.GridworldRenderer(
     ),
     show_inventory = true,
     inventory_fns = [(d, s, o) -> s[Compound(:has, [o])]],
-    inventory_types = [:item]
+    inventory_types = [:key, :gem]
 )
 
 # Visualize initial state
@@ -57,13 +63,13 @@ sol = planner(domain, state, spec)
 # Visualize resulting plan
 plan = collect(sol)
 canvas = renderer(canvas, domain, state, plan)
-@assert satisfy(domain, sol.trajectory[end], problem.goal) == true
+@assert satisfy(domain_obs, sol.trajectory[end], problem.goal) == true
 
 # Visualise search tree
-canvas = renderer(canvas, domain, state, sol, show_trajectory=false)
+canvas = renderer(canvas, domain_obs, state, sol, show_trajectory=false)
 
 # Animate plan
-anim = anim_plan(renderer, domain, state, plan;
+anim = anim_plan(renderer, domain_obs, state, plan;
                  format="gif", framerate=5, trail_length=10)
 
 #--- Model Configuration ---#
@@ -88,7 +94,7 @@ goal_strata = choiceproduct((goal_addr, 1:length(goals)))
 heuristic = RelaxedMazeDist()
 planner = ProbAStarPlanner(heuristic, search_noise=0.1, save_search=true)
 agent_config = AgentConfig(
-    domain, planner;
+    domain_obs, planner;
     # Assume fixed goal over time
     goal_config = StaticGoalConfig(goal_prior),
     # Assume the agent randomly replans over time
@@ -109,14 +115,14 @@ obs_params = ObsNoiseParams(
     (pddl"(forall (?i - item) (has ?i))", 0.05),
     (pddl"(forall (?i - item) (offgrid ?i))", 0.05)
 )
-obs_params = ground_obs_params(obs_params, domain, state)
+obs_params = ground_obs_params(obs_params, domain_obs, state)
 obs_terms = collect(keys(obs_params))
 
 # Configure world model with planner, goal prior, initial state, and obs params
 world_config = WorldConfig(
     agent_config = agent_config,
-    env_config = PDDLEnvConfig(domain, state),
-    obs_config = MarkovObsConfig(domain, obs_params)
+    env_config = PDDLEnvConfig(domain_obs, state),
+    obs_config = MarkovObsConfig(domain_obs, obs_params)
 )
 
 #--- Model Visualization ---#
@@ -152,36 +158,42 @@ world_trace, _ = generate(world_model, (50, world_config),
                           choicemap((goal_addr, 3)));
 
 # Visualize trace (press left/right arrow keys to step through time)
-canvas = trace_renderer(domain, world_trace, 10; interactive=true)
+canvas = trace_renderer(domain_obs, world_trace, 10; interactive=true)
 
 # Animate trace
-anim = anim_trace(trace_renderer, domain, world_trace;
+anim = anim_trace(trace_renderer, domain_obs, world_trace;
                   format="gif", framerate=5)
 
 # Sample and render multiple traces
 world_traces = [simulate(world_model, (30, world_config)) for _ in 1:9];
 trace_renderer.show_sol = false
-figure = trace_renderer(domain, world_traces; interactive = true,
-                        figure_options = (resolution=(960, 1200),))
+figure = trace_renderer(domain_obs, world_traces; interactive = true,
+                        figure_options = (size=(960, 1200),))
 
 # Animate multiple traces
-figure = Figure(resolution=(960, 1200));
-anim = anim_traces!(figure, trace_renderer, domain, world_traces;
+figure = Figure(size=(960, 1200));
+anim = anim_traces!(figure, trace_renderer, domain_obs, world_traces;
                     format="gif", framerate=5)
 
 #--- Test Trajectory Generation ---#
 
 # Construct a trajectory with backtracking to perform inference on
-sol1 = planner(domain, state, pddl"(has key2)")
-sol2 = planner(domain, sol1.trajectory[end], pddl"(not (locked door2))")
-sol3 = planner(domain, sol2.trajectory[end], pddl"(has key1)")
-sol4 = planner(domain, sol3.trajectory[end], pddl"(has gem3)")
-plan = [collect(sol1); collect(sol2); collect(sol3); collect(sol4)]
+# sol1 = planner(domain, state, pddl"(has key2)")
+# sol2 = planner(domain, sol1.trajectory[end], pddl"(not (locked door2))")
+# sol3 = planner(domain, sol2.trajectory[end], pddl"(has key1)")
+# sol4 = planner(domain, sol3.trajectory[end], pddl"(has gem3)")
+# plan = [collect(sol1); collect(sol2); collect(sol3); collect(sol4)]
+# obs_traj = PDDL.simulate(domain, state, plan)
+
+sol = planner(domain, state, pddl"(has gem3)")
+plan = collect(sol)
 obs_traj = PDDL.simulate(domain, state, plan)
 
 # Visualize trajectory
-anim = anim_trajectory(renderer, domain, obs_traj;
+anim = anim_trajectory(renderer, domain_obs, obs_traj;
                        framerate=5, format="gif", trail_length=10)
+
+save(joinpath(outdir, "dkg_obs_traj.gif"), anim)
 storyboard = render_storyboard(
     anim, [4, 9, 17, 21];
     subtitles = ["(i) Initially ambiguous goal",
@@ -199,14 +211,14 @@ t_obs_iter = state_choicemap_pairs(obs_traj, obs_terms; batch_size=1)
 
 # Construct callback for logging data and visualizing inference
 callback = DKGCombinedCallback(
-    renderer, domain;
+    renderer, domain_obs;
     goal_addr = goal_addr,
     goal_names = ["red", "yellow", "blue"],
     goal_colors = goal_colors,
     obs_trajectory = obs_traj,
     print_goal_probs = true,
     plot_goal_bars = false,
-    plot_goal_lines = false,
+    plot_goal_lines = true,
     render = true,
     inference_overlay = true,
     record = true
@@ -215,6 +227,9 @@ callback = DKGCombinedCallback(
 # Configure SIPS particle filter
 sips = SIPS(world_config, resample_cond=:ess, rejuv_cond=:periodic,
             rejuv_kernel=ReplanKernel(2), period=2)
+
+sleep(0.5)
+yield()
 
 # Run particle filter to perform online goal inference
 n_samples = 120
@@ -226,6 +241,7 @@ pf_state = sips(
 
 # Extract animation
 anim = callback.record.animation
+save(joinpath(outdir, "dkg_goal_inference.gif"), anim)
 
 # Create goal inference storyboard
 storyboard = render_storyboard(
@@ -237,5 +253,5 @@ storyboard = render_storyboard(
     xlabels = ["t = 4", "t = 9", "t = 17", "t = 21"],
     xlabelsize = 20, subtitlesize = 24
 );
-goal_probs = reduce(hcat, callback.logger.data[:goal_probs])[:, 1:25]
+goal_probs = reduce(hcat, callback.logger.data[:goal_probs])[:, 1:end]
 storyboard_goal_lines!(storyboard, goal_probs, [4, 9, 17, 21], show_legend=true)

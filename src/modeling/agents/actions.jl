@@ -4,6 +4,9 @@ export ActState, ActConfig
 export DetermActConfig, EpsilonGreedyActConfig
 export BoltzmannActConfig, BoltzmannMixtureActConfig
 export HierarchicalEpsilonActConfig, HierarchicalBoltzmannActConfig
+export ReplanMixtureActConfig
+export BoltzmannReplanMixtureActConfig, HBoltzmannReplanMixtureActConfig
+export EpsilonReplanMixtureActConfig, HEpsilonReplanMixtureActConfig
 export CommunicativeActConfig
 export policy_dist
 
@@ -14,12 +17,14 @@ export policy_dist
 Generic action state, which combines either an `action` term or a nested
 `act_state` with optional `metadata`.
 """
-struct ActState{T, U}
+struct ActState{T, U} <: ModelState
     act_state::T
     metadata::U
 end
 
 ActState(act_state) = ActState(act_state, ())
+ActState{T}(act_state::T, metadata) where {T} =
+    ActState{T, typeof(metadata)}(act_state, metadata)
 
 Base.convert(::Type{Term}, act_state::ActState) = 
     convert(Term, act_state.act_state)
@@ -27,13 +32,16 @@ Base.convert(::Type{Term}, act_state::ActState) =
 """
     ActConfig
 
-Configuration of an agent's action model.
+Configuration of an agent's action model, which specifies how the agent selects
+actions given the plan or policy they have computed.
 
 # Fields
 
 $(FIELDS)
+
+# Constructors
 """
-struct ActConfig{T,U,V}
+struct ActConfig{T,U,V} <: ModelConfig
     "Initializer with arguments `(agent_state, env_state, init_args...)`."
     init::T
     "Trailing arguments to initializer."
@@ -49,12 +57,17 @@ end
 """
     DetermActConfig()
 
-Constructs an `ActConfig` which deterministically selects the planned best
-action for the current state, give the current plan or policy.
+Constructs an [`ActConfig`](@ref) which deterministically selects the planned
+best action for the current state, give the current plan or policy.
 """
 function DetermActConfig()
     return ActConfig(PDDL.no_op, (), determ_act_step, ())
 end
+
+@add_constructor_doc(
+    ActConfig, DetermActConfig,
+    "Models deterministic selection of the best planned action."
+)
 
 """
     determ_act_step(t, act_state, agent_state, env_state)
@@ -75,7 +88,7 @@ end
     EpsilonGreedyActConfig(domain::Domain, epsilon::Real,
                            default=RandomPolicy(domain))
 
-Constructs an `ActConfig` which selects a random action `epsilon` of the time
+Constructs an [`ActConfig`](@ref) which selects a random action `epsilon` of the time
 and otherwise selects the best/planned action.
 
 If a `default` policy is provided, then actions will be selected from this
@@ -84,8 +97,13 @@ policy when the goal is unreachable or has been achieved.
 function EpsilonGreedyActConfig(domain::Domain, epsilon::Real,
                                 default = RandomPolicy(domain))
     return ActConfig(PDDL.no_op, (), eps_greedy_act_step,
-                     (domain, epsilon, default))
+                     (; domain, epsilon, default))
 end
+
+@add_constructor_doc(
+    ActConfig, EpsilonGreedyActConfig,
+    "Models greedy action selection with an epsilon chance of a random action."
+)
 
 """
     eps_greedy_act_step(t, act_state, agent_state, env_state,
@@ -136,10 +154,15 @@ function HierarchicalEpsilonActConfig(
 )
     epsilons = convert(Vector{Float64}, epsilons)
     prior_weights = convert(Vector{Float64}, prior_weights)
-    init_act_state = ActState(PDDL.no_op, prior_weights)
+    init_act_state = ActState{Term}(PDDL.no_op, prior_weights)
     return ActConfig(init_act_state, (), h_epsilon_act_step,
-                     (domain, epsilons, default))
+                     (; domain, epsilons, default))
 end
+
+@add_constructor_doc(
+    ActConfig, HierarchicalEpsilonActConfig,
+    "Epsilon-greedy action selection with a prior over epsilon."
+)
 
 """
     h_epsilon_act_step(t, act_state, agent_state, env_state,
@@ -171,7 +194,7 @@ in the same field.
     act = {:act} ~ policy_dist(policy, env_state)
     # Skip weight update if action node was intervened upon
     if act.name == DO_SYMBOL || is_done
-        return ActState(act, weights)
+        return ActState{Term}(act, weights)
     end
     # Update distribution over mixture weights
     new_weights = SymbolicPlanners.get_mixture_weights(policy, env_state, act)
@@ -181,29 +204,38 @@ in the same field.
     else
         new_weights = new_weights ./ total_weight
     end
-    return ActState(act, new_weights)
+    return ActState{Term}(act, new_weights)
 end
 
 # Boltzmann action selection #
 
 """
-    BoltzmannActConfig(temperature::Real)
+    BoltzmannActConfig(temperature::Real, [epsilon=0.0])
 
-Constructs an `ActConfig` which samples actions according to the Boltzmann
-distribution over action Q-values with a specified `temperature`.
+Constructs an [`ActConfig`](@ref) that samples actions according to the
+Boltzmann distribution over action Q-values with a specified `temperature`.
+To prevent  zero-probability actions, an `epsilon` value can be specified,
+creating a mixture between Boltzmann and epsilon-greedy policies.
 """
-function BoltzmannActConfig(temperature::Real)
-    return ActConfig(PDDL.no_op, (), boltzmann_act_step, (temperature,))
+function BoltzmannActConfig(temperature::Real, epsilon::Real=0.0)
+    return ActConfig(PDDL.no_op, (), boltzmann_act_step,
+                     (; temperature, epsilon))
 end
 
+@add_constructor_doc(
+    ActConfig, BoltzmannActConfig,
+    "Models Boltzmann-rational action selection."
+)
+
 """
-    boltzmann_act_step(t, act_state, agent_state, env_state, temperature)
+    boltzmann_act_step(t, act_state, agent_state, env_state,
+                       temperature, epsilon = 0.0)
 
 Samples actions according to the Boltzmann distribution over action values with
-a specified `temperature`
+a specified `temperature` and optional `epsilon` value.
 """
 @gen function boltzmann_act_step(t, act_state, agent_state, env_state,
-                                 temperature::Real)
+                                 temperature::Real, epsilon::Real=0.0)
     plan_state = agent_state.plan_state::PlanState
     policy = BoltzmannPolicy(plan_state.sol, temperature)
     act = {:act} ~ policy_dist(policy, env_state)
@@ -213,37 +245,48 @@ end
 # Boltzmann mixture action selection #
 
 """
-    BoltzmannMixtureActConfig(temperatures, [weights])
+    BoltzmannMixtureActConfig(temperatures, [weights, epsilon=0.0])
 
-Constructs an `ActConfig` which samples actions according to a mixture of
+Constructs an [`ActConfig`](@ref) that samples actions according to a mixture of
 Boltzmann distributions over action Q-values, given a vector of `temperatures`
 and optional `weights` which sum to 1.0. If `weights` is not specified, then
 all weights are equal.
+
+To prevent zero-probability actions, an `epsilon` value can be specified, as in
+[`BoltzmannActConfig`](@ref).
 """
 function BoltzmannMixtureActConfig(
     temperatures::AbstractVector{<:Real},
     weights::AbstractVector{<:Real} =
-        ones(length(temperatures)) ./ length(temperatures)
+        ones(length(temperatures)) ./ length(temperatures),
+    epsilon::Real=0.0
 )
     temperatures = convert(Vector{Float64}, temperatures)
     weights = convert(Vector{Float64}, weights)
     return ActConfig(PDDL.no_op, (), boltzmann_mixture_act_step,
-                     (temperatures, weights))
+                     (; temperatures, weights, epsilon))
 end
+
+@add_constructor_doc(
+    ActConfig, BoltzmannMixtureActConfig,
+    "Models Boltzmann-rational actions with a mixture of different temperatures."
+)
 
 """
     boltzmann_mixture_act_step(t, act_state, agent_state, env_state,
-                               temperatures, weights)
+                               temperatures, weights, epsilon = 0.0)
 
 Samples actions according to a mixture of Boltzmann distributions over action
-values with the specified `temperatures` and mixture `weights`.
+values with the specified `temperatures` and mixture `weights`, and optional
+`epsilon` value.
 """
 @gen function boltzmann_mixture_act_step(
     t, act_state, agent_state, env_state,
-    temperatures::Vector{Float64}, weights::Vector{Float64}
+    temperatures::Vector{Float64}, weights::Vector{Float64}, epsilon::Real=0.0
 )
     plan_state = agent_state.plan_state::PlanState
-    policy = BoltzmannMixturePolicy(plan_state.sol, temperatures, weights)
+    policy = BoltzmannMixturePolicy(plan_state.sol, temperatures,
+                                    weights, epsilon)
     act = {:act} ~ policy_dist(policy, env_state)
     return act
 end
@@ -251,13 +294,13 @@ end
 # Hierarchical Boltzmann action selection #
 
 """
-    HierarchicalBoltzmannActConfig(temperatures, [prior_weights])
+    HierarchicalBoltzmannActConfig(temperatures, [prior_weights, epsilon])
     HierarchicalBoltzmannActConfig(temperatures, prior::Gen.Distribution,
-                                   prior_args::Tuple)
+                                   prior_args::Tuple, [epsilon])
 
-Constructs an `ActConfig` which samples actions according to a hierarchical
-Boltzmann policy, given a categorical prior over the temperature of the policy.
-The prior can be specified by a list of `temperatures`, and optional
+Constructs an [`ActConfig`](@ref) which samples actions according to a
+hierarchical Boltzmann policy, given a categorical prior over the temperature of
+the policy. The prior can be specified by a list of `temperatures`, and optional
 `prior_weights` which sum to 1.0.
 
 Alternatively, a continuous univariate `prior` and `prior_args` can be provided,
@@ -268,31 +311,40 @@ After each action is sampled or observed, the temperature weights are
 automatically updated via Bayes rule. This policy thus functions as
 a Rao-Blackwellized version of the joint distribution over temperatures and
 actions, where the temperature variable has been marginalized out.
+
+To prevent zero-probability actions, an `epsilon` value can be specified, as in
+[`BoltzmannActConfig`](@ref).
 """
 function HierarchicalBoltzmannActConfig(
     temperatures::AbstractVector{<:Real},
     prior_weights::AbstractVector{<:Real} =
-        ones(length(temperatures)) ./ length(temperatures)
+        ones(length(temperatures)) ./ length(temperatures),
+    epsilon::Real=0.0
 )
     temperatures = convert(Vector{Float64}, temperatures)
     prior_weights = convert(Vector{Float64}, prior_weights)
-    init_act_state = ActState(PDDL.no_op, prior_weights)
+    init_act_state = ActState{Term}(PDDL.no_op, prior_weights)
     return ActConfig(init_act_state, (), h_boltzmann_act_step,
-                     (temperatures,))
+                     (; temperatures, epsilon))
 end
 
 function HierarchicalBoltzmannActConfig(
     temperatures::AbstractVector{<:Real},
-    prior::Gen.Distribution, prior_args::Tuple
+    prior::Gen.Distribution, prior_args::Tuple, epsilon::Real=0.0
 )
     temperatures = convert(Vector{Float64}, temperatures)
     prior_weights = map(temperatures) do temp
         logpdf(prior, temp, prior_args...)
     end |> softmax
-    init_act_state = ActState(PDDL.no_op, prior_weights)
+    init_act_state = ActState{Term}(PDDL.no_op, prior_weights)
     return ActConfig(init_act_state, (), h_boltzmann_act_step,
-                     (temperatures,))
+                     (; temperatures, epsilon))
 end
+
+@add_constructor_doc(
+    ActConfig, HierarchicalBoltzmannActConfig,
+    "Boltzmann-rational action selection with a prior over the temperature."
+)
 
 """
     h_boltzmann_act_step(t, act_state, agent_state, env_state, temperatures)
@@ -306,16 +358,17 @@ in the same field.
 """
 @gen function h_boltzmann_act_step(
     t, act_state::ActState, agent_state, env_state,
-    temperatures::Vector{Float64}
+    temperatures::Vector{Float64}, epsilon::Real = 0.0
 )
     plan_state = agent_state.plan_state::PlanState
     weights = act_state.metadata
     # Sample action according to current mixture weights
-    policy = BoltzmannMixturePolicy(plan_state.sol, temperatures, weights)
+    policy = BoltzmannMixturePolicy(plan_state.sol, temperatures,
+                                    weights, epsilon)
     act = {:act} ~ policy_dist(policy, env_state)
     # Skip weight update if action node was intervened upon
     if act.name == DO_SYMBOL
-        return ActState(act, weights)
+        return ActState{Term}(act, weights)
     end
     # Update distribution over mixture weights
     new_weights = SymbolicPlanners.get_mixture_weights(policy, env_state, act)
@@ -325,7 +378,222 @@ in the same field.
     else
         new_weights = new_weights ./ total_weight
     end
-    return ActState(act, new_weights)
+    return ActState{Term}(act, new_weights)
+end
+
+# Replan mixture action selection #
+
+"""
+    ReplanMixtureActConfig(subpolicy_type, subpolicy_args, [subweights])
+
+Constructs an [`ActConfig`](@ref) which samples actions from a mixture of
+sub-solutions produced by [`ReplanMixturePolicyConfig`](@ref). Each sub-solution
+is wrapped in a randomized sub-policy of `subpolicy_type` with arguments
+`subpolicy_args`.
+
+The probability of the sampled action under each sub-policy is passed to the
+next planning step, enabling the local posterior over sub-policies to be updated
+at each step by `ReplanMixturePolicyConfig`.
+
+If `subweights` is specified, then the sub-policies are assumed to have 
+hierarchical priors over their parameters (e.g. temperature). These
+distributions are updated for each sub-policy after an action is chosen.
+
+For convenience constructors for specific sub-policy types, see
+[`BoltzmannReplanMixtureActConfig`](@ref), [`HBoltzmannReplanMixtureActConfig`](@ref),
+[`EpsilonReplanMixtureActConfig`](@ref) and [`HEpsilonReplanMixtureActConfig`].
+"""
+function ReplanMixtureActConfig(
+    subpolicy_type::Type{<:PolicySolution},
+    subpolicy_args::NamedTuple,
+    subweights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+)
+    if !isnothing(subweights)
+        metadata = (act_logprobs=0.0, subweights=subweights)
+    else
+        metadata = (act_logprobs=0.0,)
+    end
+    init_act_state = ActState{Term}(PDDL.no_op, metadata)
+    return ActConfig(init_act_state, (), replan_mixture_act_step,
+                     (; subpolicy_type, subpolicy_args))
+end
+
+@add_constructor_doc(
+    ActConfig, HierarchicalBoltzmannActConfig,
+    "Action mixture model intended for use with [`ReplanMixturePolicyConfig`](@ref)."
+)
+
+"""
+    BoltzmannReplanMixtureActConfig(temperature, [epsilon])
+
+Convenience constructor for [`ReplanMixtureActConfig`](@ref) with a 
+Boltzmann policy.
+"""
+function BoltzmannReplanMixtureActConfig(temperature::Real, epsilon::Real=0.0)
+    args = (; temperature, epsilon)
+    return ReplanMixtureActConfig(BoltzmannPolicy, args)
+end
+
+"""
+    HBoltzmannReplanMixtureActConfig(temperatures, [prior_weights, epsilon])
+
+Convenience constructor for [`ReplanMixtureActConfig`](@ref) with a
+hierarchical Boltzmann policy.
+"""
+function HBoltzmannReplanMixtureActConfig(
+    temperatures::AbstractVector{<:Real}, 
+    prior_weights::AbstractVector{<:Real} =
+        ones(length(temperatures)) ./ length(temperatures),
+    epsilon::Real=0.0
+)
+    args = (; temperatures, epsilon)
+    return ReplanMixtureActConfig(BoltzmannMixturePolicy, args, prior_weights)
+end
+
+"""
+    EpsilonReplanMixtureActConfig(domain, epsilon)
+
+Convenience constructor for [`ReplanMixtureActConfig`](@ref) with an 
+epsilon-greedy policy.
+"""
+function EpsilonReplanMixtureActConfig(domain::Domain, epsilon::Real)
+    args = (; domain, epsilon)
+    return ReplanMixtureActConfig(EpsilonGreedyPolicy, args)
+end
+
+"""
+    HEpsilonReplanMixtureActConfig(domain, epsilons, [prior_weights])
+
+Convenience constructor for [`ReplanMixtureActConfig`](@ref) with a 
+hierarchical epsilon-greedy policy.
+"""
+function HEpsilonReplanMixtureActConfig(
+    domain::Domain, epsilons::AbstractVector{<:Real},
+    prior_weights::AbstractVector{<:Real} =
+        ones(length(epsilons)) ./ length(epsilons)
+)
+    args = (; domain, epsilon)
+    return ReplanMixtureActConfig(EpsilonMixturePolicy, args, prior_weights)
+end
+
+"""
+    replan_mixture_act_step(t, act_state, agent_state, env_state,
+                            subpolicy_type, subpolicy_args)
+
+Samples actions from a mixture of sub-solutions produced by
+`ReplanMixturePolicyConfig`. Each sub-solution is wrapped in a randomized
+sub-policy of `subpolicy_type` with arguments `subpolicy_args`.
+
+The probability of the sampled action under each sub-policy is passed to the
+next planning step, enabling the local posterior over sub-policies to be updated
+at each step by `ReplanMixturePolicyConfig`.
+
+If `subweights` is specified in the `act_state.metadata`, then the sub-policies
+are assumed to have hierarchical priors over their parameters (e.g. temperature).
+These distributions are updated for each sub-policy after an action is chosen.
+"""
+@gen function replan_mixture_act_step(
+    t, act_state::ActState, agent_state, env_state,
+    subpolicy_type, subpolicy_args
+)
+    plan_state = agent_state.plan_state::PlanState
+    sol = plan_state.sol::MixturePolicy
+    # Extract sub-mixture weights from previous action state
+    subweights = get(act_state.metadata, :subweights, nothing)
+    if t == 1 && subweights isa AbstractVector{<:Real}
+        subweights = fill(subweights, length(sol.policies))
+    end
+    # Update sub-mixture weights if there was replanning or refinement
+    if !isnothing(subweights) && (plan_state.metadata.replan != 1)
+        prev_weights = plan_state.metadata.prev_weights
+        marginal_subweights = prev_weights' * subweights
+        subweights = fill(marginal_subweights, length(subweights))
+    end        
+    # Construct new mixture policy by mixing subpolicies
+    policy = remix_policy(sol, subpolicy_type, subpolicy_args, subweights)
+    # Sample action from mixture policy
+    act = {:act} ~ policy_dist(policy, env_state)
+    # Compute probability of action under each sub-policy
+    if !isnothing(subweights) # Hierarchical sub-policies
+        if act.name == DO_SYMBOL
+            # Avoid conditioning on intervened actions
+            act_logprobs = zeros(length(policy.policies))
+            metadata = (act_logprobs=act_logprobs, subweights=subweights)
+            return ActState{Term}(act, metadata)
+        end
+        # Also update sub-mixture weights
+        act_logprobs = fill(-Inf, length(policy.policies))
+        new_subweights = copy(subweights)
+        for i in eachindex(policy.policies)
+            policy.weights[i] <= 0 && continue
+            joint_probs = SymbolicPlanners.get_mixture_weights(
+                policy.policies[i], env_state, act, normalize=false
+            )
+            act_prob = sum(joint_probs)
+            act_logprobs[i] = log(act_prob)
+            new_subweights[i] = joint_probs ./ act_prob
+        end
+        metadata = (act_logprobs=act_logprobs, subweights=new_subweights)
+        return ActState{Term}(act, metadata)
+    else # Non-hierarchical sub-policies
+        if act.name == DO_SYMBOL
+            # Avoid conditioning on intervened actions
+            act_logprobs = zeros(length(policy.policies))
+            metadata = (act_logprobs=act_logprobs,)
+            return ActState{Term}(act, metadata)
+        end
+        act_logprobs = map(policy.policies) do subpolicy
+            log(SymbolicPlanners.get_action_prob(subpolicy, env_state, act))
+        end
+        metadata = (act_logprobs=act_logprobs,)
+        return ActState{Term}(act, metadata)
+    end
+end
+
+"Wrap sub-solutions of a mixture policy within randomized sub-policies." 
+function remix_policy(
+    mixture::MixturePolicy,
+    subpolicy_type, args::NamedTuple, subweights = nothing
+)
+    if subpolicy_type === BoltzmannPolicy
+        subpolicies = map(mixture.policies) do subsol
+            BoltzmannPolicy(subsol, args.temperature)
+        end
+        return MixturePolicy(subpolicies, mixture.weights)
+    elseif subpolicy_type === BoltzmannMixturePolicy
+        if isnothing(subweights) # Non-hierarchical case
+            subpolicies = map(mixture.policies) do subsol
+                BoltzmannMixturePolicy(subsol, args.temperatures,
+                                       args.weights)
+            end
+            return MixturePolicy(subpolicies, mixture.weights)
+        else # Hierarchical case
+            @assert length(mixture.policies) == length(subweights)
+            subpolicies = map(zip(mixture.policies, subweights)) do (subsol, ws)
+                BoltzmannMixturePolicy(subsol, args.temperatures, ws)
+            end
+            return MixturePolicy(subpolicies, mixture.weights)
+        end
+    elseif subpolicy_type === EpsilonGreedyPolicy
+        subpolicies = map(mixture.policies) do subsol
+            EpsilonGreedyPolicy(args.domain, subsol, args.epsilon)
+        end
+        return MixturePolicy(subpolicies, mixture.weights)
+    elseif subpolicy_type === EpsilonMixturePolicy
+        if isnothing(subweights) # Non-hierarchical case
+            subpolicies = map(mixture.policies) do subsol
+                EpsilonMixturePolicy(args.domain, subsol,
+                                     args.epsilon, args.weights)
+            end
+            return MixturePolicy(subpolicies, mixture.weights)
+        else # Hierarchical case
+            @assert length(mixture.policies) == length(subweights)
+            subpolicies = map(zip(mixture.policies, subweights)) do (subsol, ws)
+                EpsilonMixturePolicy(args.domain, subsol, args.epsilon, ws)
+            end
+            return MixturePolicy(subpolicies, mixture.weights)
+        end
+    end
 end
 
 # Joint communication / action model #
@@ -337,7 +605,7 @@ end
         utterance_args::Tuple = ()
     )
 
-Constructs an `ActConfig` which samples an action and utterance jointly,
+Constructs an [`ActConfig`](@ref) which samples an action and utterance jointly,
 combining a (non-communicative) `act_config` with an `utterance_model`. At each
 step, a `new_act` is sampled according to `act_config.step`:
 
@@ -364,11 +632,16 @@ function CommunicativeActConfig(
     act_step_args = act_config.step_args
     return ActConfig(
         communicative_act_init,
-        (act_init, act_init_args, utterance_model, utterance_args),
+        (; act_init, act_init_args, utterance_model, utterance_args),
         communicative_act_step,
-        (act_step, act_step_args, utterance_model, utterance_args)
+        (; act_step, act_step_args, utterance_model, utterance_args)
     )
 end
+
+@add_constructor_doc(
+    ActConfig, CommunicativeActConfig,
+    "Models joint action selection and utterance generation."
+)
 
 @gen function communicative_act_init(
     agent_state, env_state,
